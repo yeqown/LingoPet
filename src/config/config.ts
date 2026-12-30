@@ -905,6 +905,7 @@ function confirmDiscardEditorChanges(): boolean {
 
 function setView(view: ViewName): void {
   if (view !== "editor" && !confirmDiscardEditorChanges()) return;
+  if (state.view === "editor" && view !== "editor") stopEditorActionPreview();
   state.view = view;
   document.body.dataset.view = view;
   for (const item of els.navItems) {
@@ -3252,6 +3253,14 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("paste", (event) => void At(event));
 
+function syncPreviewVisibility(): void {
+  document.documentElement.classList.toggle("previews-hidden", document.hidden);
+  if (document.hidden) stopEditorActionPreviewTimer();
+  else if (state.view === "editor" && state.editorPreviewPlaying) playSelectedEditorAction(state.editorPreviewFrame);
+}
+document.addEventListener("visibilitychange", syncPreviewVisibility);
+syncPreviewVisibility();
+
 setupDeepLinkInstallListener();
 void loadPetsPath();
 void loadCustomTags().then(() => loadProjectPets());
@@ -4954,7 +4963,6 @@ function V(canvas: HTMLCanvasElement | null): void {
     if (canvas) ctx.drawImage(canvas, 0, 0);
   }
 }
-let activePreviewIntervals: number[] = [];
 
 interface WorkshopGroup {
   petId: string;
@@ -5063,16 +5071,9 @@ function createWorkshopPreview(item: WorkshopItem): HTMLDivElement {
   previewContainer.style.backgroundPosition = "0px 0px";
   previewContainer.style.backgroundSize = `${item.framesCount * 88}px 95px`;
   previewContainer.style.imageRendering = "pixelated";
-  previewContainer.style.transition = "none";
-  previewContainer.style.animation = "none";
-
-  let currentFrame = 0;
-  const interval = window.setInterval(() => {
-    currentFrame = (currentFrame + 1) % item.framesCount;
-    previewContainer.style.backgroundPositionX = `${-currentFrame * 88}px`;
-  }, item.frameDuration || 120);
-  activePreviewIntervals.push(interval);
-
+  previewContainer.style.setProperty("--preview-frames", String(item.framesCount));
+  previewContainer.style.setProperty("--preview-end", `${-item.framesCount * 88}px`);
+  previewContainer.style.setProperty("--preview-duration", `${item.framesCount * (item.frameDuration || 120)}ms`);
   return previewContainer;
 }
 
@@ -5141,8 +5142,6 @@ function createWorkshopActionCard(item: WorkshopItem): HTMLElement {
 
 // 2. 创意工坊核心动作列表渲染
 function renderWorkshop(): void {
-  activePreviewIntervals.forEach(clearInterval);
-  activePreviewIntervals = [];
   els.workshopGrid.replaceChildren();
   els.workshopPagination.replaceChildren();
 
@@ -5259,13 +5258,15 @@ async function choosePetToApply(item: WorkshopItem): Promise<void> {
   modal.setAttribute("aria-modal", "true");
   modal.setAttribute("aria-labelledby", "workshop-apply-title");
 
-  let previewTimers: number[] = [];
+  let previewTimer: number | undefined;
   const stopPreviewAnimations = (): void => {
-    previewTimers.forEach((timer) => window.clearTimeout(timer));
-    previewTimers = [];
+    window.clearTimeout(previewTimer);
+    previewTimer = undefined;
   };
+  document.addEventListener("visibilitychange", stopPreviewAnimations);
   const closeModal = (): void => {
     stopPreviewAnimations();
+    document.removeEventListener("visibilitychange", stopPreviewAnimations);
     document.removeEventListener("keydown", handleDialogKeydown);
     overlay.remove();
   };
@@ -5340,6 +5341,7 @@ async function choosePetToApply(item: WorkshopItem): Promise<void> {
   };
 
   const createAvatar = (
+    row: HTMLElement,
     src: string,
     name: string,
     animation: FrameAnimation,
@@ -5354,18 +5356,23 @@ async function choosePetToApply(item: WorkshopItem): Promise<void> {
     sprite.setAttribute("role", "img");
     sprite.setAttribute("aria-label", `${name} 动作预览`);
 
-    let frame = 0;
-    const drawFrame = (): void => {
-      sprite.style.backgroundPosition = `${-frame * 48}px ${-animation.row * 52}px`;
+    sprite.style.backgroundPosition = `0px ${-animation.row * 52}px`;
+    const play = () => {
+      stopPreviewAnimations();
+      if (document.hidden || animation.frames < 2) return;
+      let frame = 0;
+      const advance = () => {
+        sprite.style.backgroundPositionX = `${-frame * 48}px`;
+        const delay = animation.frameDurations[frame] || animation.frameDurations.at(-1) || 140;
+        frame = (frame + 1) % animation.frames;
+        previewTimer = window.setTimeout(advance, delay);
+      };
+      advance();
     };
-    const advance = (): void => {
-      frame = (frame + 1) % animation.frames;
-      drawFrame();
-      const delay = animation.frameDurations[frame] || animation.frameDurations[animation.frameDurations.length - 1] || 140;
-      previewTimers.push(window.setTimeout(advance, delay));
-    };
-    drawFrame();
-    previewTimers.push(window.setTimeout(advance, animation.frameDurations[0] || 140));
+    row.addEventListener("mouseenter", play);
+    row.addEventListener("focusin", play);
+    row.addEventListener("mouseleave", stopPreviewAnimations);
+    row.addEventListener("focusout", stopPreviewAnimations);
     avatar.append(sprite);
     return avatar;
   };
@@ -5464,7 +5471,7 @@ async function choosePetToApply(item: WorkshopItem): Promise<void> {
         frames: item.framesCount,
         frameDurations: Array.from({ length: item.framesCount }, () => item.frameDuration),
       };
-      petRow.append(createAvatar(item.imageUrl, marketPet?.display_name || item.petId, actionPreview, item.framesCount), infoBox, downloadBtn);
+      petRow.append(createAvatar(petRow, item.imageUrl, marketPet?.display_name || item.petId, actionPreview, item.framesCount), infoBox, downloadBtn);
       list.append(petRow);
     }
 
@@ -5520,7 +5527,7 @@ async function choosePetToApply(item: WorkshopItem): Promise<void> {
       idEl.textContent = pet.id;
 
       infoBox.append(nameEl, idEl);
-      petRow.append(createAvatar(projectPetSpriteUrl(pet), pet.displayName, randomAnimationForPet(pet)), infoBox);
+      petRow.append(createAvatar(petRow, projectPetSpriteUrl(pet), pet.displayName, randomAnimationForPet(pet)), infoBox);
 
       petRow.addEventListener("click", () => {
         selectedPet = pet;

@@ -1,4 +1,6 @@
 import "./pet.css";
+import { cursorDelay, roamDelay, startVisibleLoop } from "./scheduling";
+import { prepareSpritesheet } from "./spritesheet";
 import { chatCompletion, isTauriRuntime, MissingApiKeyError, normalizeApiEndpoint, saveApiKey, testConnection } from "../llm";
 import { getCurrentWindow, currentMonitor, LogicalSize, PhysicalPosition, type Monitor } from "@tauri-apps/api/window";
 import { desktopCursor, dragPosition, dropTarget, windowCursor } from "./drag";
@@ -136,6 +138,7 @@ class PetEngine {
   public currentState: string = "idle";
   private currentFrame: number = 0;
   private timerHandle: number | null = null;
+  private paused = document.hidden;
 
   constructor(spriteEl: HTMLElement, atlas: PetAtlas, spritesheetUrl: string) {
     this.spriteEl = spriteEl;
@@ -145,7 +148,6 @@ class PetEngine {
     this.spriteEl.style.height = `${atlas.cellHeight}px`;
     this.spriteEl.style.backgroundImage = `url("${spritesheetUrl}")`;
     this.spriteEl.style.backgroundRepeat = "no-repeat";
-    this.inferAtlasFromSpritesheet(spritesheetUrl);
 
     this.applyState("idle");
   }
@@ -180,8 +182,19 @@ class PetEngine {
     this.spriteEl.style.backgroundPosition = `-${x}px -${y}px`;
   }
 
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.stop();
+    if (!paused) {
+      if (this.shouldUseAlignedMusicFrames()) this.refreshCurrentAnimationTiming();
+      else this.startLoop();
+    }
+  }
+
   private startLoop(): void {
     const anim = this.atlas.animations[this.currentState];
+    if (this.paused || anim.frames <= 1) return;
     const advance = () => {
       if (this.shouldUseAlignedMusicFrames()) {
         this.currentFrame = this.alignedFrameIndex(anim);
@@ -254,23 +267,10 @@ class PetEngine {
     }
   }
 
-  setSpritesheet(url: string): void {
-    this.spriteEl.style.backgroundImage = `url("${url}")`;
-    this.inferAtlasFromSpritesheet(url);
-    if (isMeritMode && this.hasState("merit")) {
-      this.applyState("merit");
-    } else if (isFocusMode && this.hasState("focus")) {
-      this.applyState("focus");
-    } else if (isMusicRhythmMode && this.hasState("music")) {
-      this.applyState("music");
-    } else {
-      this.applyState("idle");
-    }
-  }
-
-  setAtlas(atlas: PetAtlas): void {
+  setSpritesheet(atlas: PetAtlas, url: string): void {
     this.atlas = atlas;
-    this.applyState(this.atlas.animations[this.currentState] ? this.currentState : "idle");
+    this.spriteEl.style.backgroundImage = `url("${url}")`;
+    this.applyState(activeModeAnimationState(this) ?? "idle");
   }
 
   playOnce(state: string, fallbackState = "idle", frameEvents: FrameEvents = {}): void {
@@ -285,6 +285,7 @@ class PetEngine {
     this.currentFrame = 0;
     this.showFrame(0);
     frameEvents[0]?.();
+    if (this.paused && Object.keys(frameEvents).length === 0) return;
 
     const advance = () => {
       this.currentFrame += 1;
@@ -305,93 +306,6 @@ class PetEngine {
 
   halt(): void {
     this.stop();
-  }
-
-  private inferAtlasFromSpritesheet(url: string): void {
-    const image = new Image();
-    image.onload = () => {
-      document.getElementById("pet-container")?.classList.remove("sprite-load-error");
-      const rows = Math.floor(image.naturalHeight / this.atlas.cellHeight);
-      const inferredFrameCounts = this.inferFrameCountsByRow(image, rows);
-      const animations = { ...this.atlas.animations };
-
-      for (const [key, preset] of Object.entries(MODE_ANIMATION_PRESETS)) {
-        if (rows > preset.row && !animations[key]) {
-          animations[key] = this.normalizedAnimation(preset, inferredFrameCounts[preset.row]);
-        }
-      }
-
-      for (const [key, animation] of Object.entries(animations)) {
-        animations[key] = this.normalizedAnimation(animation, inferredFrameCounts[animation.row]);
-      }
-
-      this.atlas = {
-        ...this.atlas,
-        rows: Math.max(this.atlas.rows, rows),
-        animations,
-      };
-
-      if (isMeritMode && this.hasState("merit")) {
-        document.getElementById("pet-container")?.classList.remove("merit-active", "merit-hit");
-        this.applyState("merit");
-      } else if (isFocusMode && this.hasState("focus")) {
-        this.applyState("focus");
-      } else if (isMusicRhythmMode && this.hasState("music")) {
-        this.applyState("music");
-      }
-    };
-    image.onerror = () => {
-      console.warn("Pet spritesheet failed to load:", url);
-      if (url !== FALLBACK_SPRITESHEET_URL) {
-        this.spriteEl.style.backgroundImage = `url("${FALLBACK_SPRITESHEET_URL}")`;
-        this.inferAtlasFromSpritesheet(FALLBACK_SPRITESHEET_URL);
-        this.applyState("idle");
-        return;
-      }
-      document.getElementById("pet-container")?.classList.add("sprite-load-error");
-    };
-    image.src = url;
-  }
-
-  private normalizedAnimation(animation: FrameAnimation, inferredFrames = 0): FrameAnimation {
-    const frames = Math.max(1, Math.min(this.atlas.columns, Math.max(animation.frames, inferredFrames)));
-    const frameDurations = Array.from({ length: frames }, (_, index) => this.frameDelay(animation, index));
-    return { ...animation, frames, frameDurations };
-  }
-
-  private inferFrameCountsByRow(image: HTMLImageElement, rows: number): number[] {
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return [];
-      ctx.drawImage(image, 0, 0);
-      const counts: number[] = [];
-      const cols = Math.min(this.atlas.columns, Math.floor(image.naturalWidth / this.atlas.cellWidth));
-      for (let row = 0; row < rows; row += 1) {
-        let lastContentFrame = 0;
-        for (let col = 0; col < cols; col += 1) {
-          const data = ctx.getImageData(
-            col * this.atlas.cellWidth,
-            row * this.atlas.cellHeight,
-            this.atlas.cellWidth,
-            this.atlas.cellHeight,
-          ).data;
-          for (let index = 3; index < data.length; index += 4) {
-            if (data[index] > 12) {
-              lastContentFrame = col + 1;
-              break;
-            }
-          }
-        }
-        counts[row] = lastContentFrame;
-      }
-      return counts;
-    } catch (err) {
-      console.warn("Failed to infer animation frame counts:", err);
-      return [];
-    }
   }
 }
 
@@ -465,6 +379,7 @@ function getMusicRhythmSyncMode(): MusicRhythmSyncMode {
 }
 
 function spawnMusicNote(): void {
+  if (document.hidden || !isMusicRhythmMode) return;
   const container = document.getElementById("pet-container");
   const rect = container?.getBoundingClientRect();
   if (!rect) return;
@@ -495,7 +410,7 @@ function spawnCatWalkHeart(): void {
 }
 
 function scheduleNextMusicBeat(): void {
-  if (!isMusicRhythmMode) return;
+  if (!isMusicRhythmMode || document.hidden) return;
   const nextBeatMs = 360 + Math.floor(Math.random() * 340);
   musicRhythmTimerId = window.setTimeout(() => {
     spawnMusicNote();
@@ -554,6 +469,7 @@ function updateCatWalkButton(): void {
 
 function setCatWalkMode(enabled: boolean, engine?: PetEngine): void {
   isCatWalkMode = enabled;
+  wakeRoaming();
   lastCatWalkSpeechAt = 0;
   lastCatWalkHeartAt = 0;
   catWalkLastCaughtAt = enabled ? performance.now() : 0;
@@ -572,7 +488,7 @@ function setCatWalkMode(enabled: boolean, engine?: PetEngine): void {
 }
 
 async function pollSystemAudioState(): Promise<void> {
-  if (!isMusicRhythmAutoEnabled) return;
+  if (document.hidden || !isMusicRhythmAutoEnabled) return;
   if (shouldUseManualMusicRhythm()) return;
   if (!isTauriRuntime()) return;
 
@@ -612,6 +528,14 @@ function setMusicRhythmAutoEnabled(enabled: boolean, announce = true): void {
 }
 
 function setupMusicRhythmMode(): void {
+  document.addEventListener("visibilitychange", () => {
+    if (musicRhythmTimerId !== null) window.clearTimeout(musicRhythmTimerId);
+    musicRhythmTimerId = null;
+    if (!document.hidden) {
+      void pollSystemAudioState();
+      scheduleNextMusicBeat();
+    }
+  });
   if (musicRhythmPollTimerId !== null) {
     window.clearInterval(musicRhythmPollTimerId);
     musicRhythmPollTimerId = null;
@@ -643,6 +567,8 @@ let mouseDownY = 0;
 let manualDragFrame: number | null = null;
 let manualDragSessionId = 0;
 let pendingDrop: Promise<void> | null = null;
+let wakeRoaming: () => void = () => {};
+let wakeCursor: () => void = () => {};
 let petWindowOffsetX = 0;
 let petWindowOffsetBottom = 0;
 
@@ -855,6 +781,7 @@ function getPetVisualRectInWindow(width: number, height: number, displayScale = 
 }
 
 function setPetWindowOffset(offsetX: number, offsetBottom: number): void {
+  if (petWindowOffsetX === offsetX && petWindowOffsetBottom === offsetBottom) return;
   petWindowOffsetX = Math.round(offsetX);
   petWindowOffsetBottom = Math.max(0, Math.round(offsetBottom));
   document.documentElement.style.setProperty("--pet-window-offset-x", `${petWindowOffsetX}px`);
@@ -1872,6 +1799,7 @@ async function showMeritPanel(): Promise<void> {
 
   isPetPanelOpen = true;
   isMeritPanelOpen = true;
+  (window as any).__meritPanelEngine?.setPaused(document.hidden);
   lastPetInteractionTime = Date.now();
 }
 
@@ -1894,6 +1822,7 @@ async function hideMeritPanel(): Promise<void> {
 
   isPetPanelOpen = false;
   isMeritPanelOpen = false;
+  (window as any).__meritPanelEngine?.setPaused(true);
 
   // 恢复打开大面板前宠物的物理出生坐标点，避免因为用户在面板展示期间拖拽了面板而导致关闭时宠物本体位置发生偏移漂移
   const appWindow = getCurrentWindow();
@@ -2229,22 +2158,22 @@ function setupFocusPanel(engine: PetEngine): void {
   });
 }
 
-function setupManagerSettingsSync(): void {
-  let lastScale = getPetSizeScale();
-  let lastAlwaysOnTop = isAlwaysOnTop;
+function setupManagerSettingsSync(engine: PetEngine, meritEngine: PetEngine | null, spriteUrl: string) {
+  let revision = 0;
+  const release = (url: string) => {
+    if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+  };
   let lastPrimaryPetId = getPrimaryPetId();
   let lastPetAssetsVersion = localStorage.getItem(LS_PET_ASSETS_VERSION) || "";
   let lastMusicRhythmSyncMode = getMusicRhythmSyncMode();
-  window.setInterval(() => {
+  const sync = () => {
     const nextScale = getPetSizeScale();
-    if (Math.abs(nextScale - lastScale) > 0.001) {
-      lastScale = nextScale;
+    if (String(nextScale) !== document.documentElement.style.getPropertyValue("--pet-scale")) {
       void applyPetSizeScale(nextScale);
     }
 
     const nextAlwaysOnTop = localStorage.getItem("pet-always-on-top") !== "false";
-    if (nextAlwaysOnTop !== lastAlwaysOnTop) {
-      lastAlwaysOnTop = nextAlwaysOnTop;
+    if (nextAlwaysOnTop !== isAlwaysOnTop) {
       isAlwaysOnTop = nextAlwaysOnTop;
       void setPetAlwaysOnTop(nextAlwaysOnTop);
     }
@@ -2252,8 +2181,7 @@ function setupManagerSettingsSync(): void {
     const nextMusicRhythmSyncMode = getMusicRhythmSyncMode();
     if (nextMusicRhythmSyncMode !== lastMusicRhythmSyncMode) {
       lastMusicRhythmSyncMode = nextMusicRhythmSyncMode;
-      const engine = (window as any).__petEngine as PetEngine | undefined;
-      engine?.refreshCurrentAnimationTiming();
+      engine.refreshCurrentAnimationTiming();
     }
 
     const nextPrimaryPetId = getPrimaryPetId();
@@ -2263,27 +2191,35 @@ function setupManagerSettingsSync(): void {
     if (shouldReloadPrimaryPet || shouldReloadEditedAssets) {
       lastPrimaryPetId = nextPrimaryPetId;
       lastPetAssetsVersion = nextPetAssetsVersion;
-      void loadPetAssets().then(({ spritesheetUrl, manifest }) => {
-        const atlas = atlasFromManifest(manifest);
-        const fullUrl = `${spritesheetUrl}${spritesheetUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
-        
-        const engine = (window as any).__petEngine as PetEngine | undefined;
-        engine?.setAtlas(atlas);
-        engine?.setSpritesheet(fullUrl);
-        
-        const meritEngine = (window as any).__meritPanelEngine as PetEngine | undefined;
-        if (meritEngine) {
-          meritEngine.setAtlas(atlas);
-          meritEngine.setSpritesheet(fullUrl);
-          if (meritEngine.hasState("merit")) {
-            meritEngine.applyState("merit");
-          } else {
-            meritEngine.applyState("idle");
-          }
+      const request = ++revision;
+      void loadPetSprite().then(({ atlas, url }) => {
+        if (request !== revision) {
+          release(url);
+          return;
         }
-      });
+        engine.setSpritesheet(atlas, url);
+        meritEngine?.setSpritesheet(atlas, url);
+        if (meritEngine?.hasState("merit")) meritEngine.applyState("merit");
+        release(spriteUrl);
+        spriteUrl = url;
+      }).catch((err) => console.warn("Failed to refresh pet spritesheet:", err));
     }
-  }, 600);
+  };
+
+  const watchedKeys = [LS_PET_SIZE_SCALE, "pet-always-on-top", LS_MUSIC_RHYTHM_SYNC_MODE,
+    LS_PRIMARY_PET_ID, LS_PET_ASSETS_VERSION];
+  const onChange = ({ key }: StorageEvent) => {
+    if (key === LS_PET_GRAVITY_ENABLED || key === "pet_activity_level") wakeRoaming();
+    if (!key || watchedKeys.includes(key)) sync();
+  };
+  window.addEventListener("storage", onChange);
+  document.addEventListener("visibilitychange", sync);
+  return () => {
+    ++revision;
+    window.removeEventListener("storage", onChange);
+    document.removeEventListener("visibilitychange", sync);
+    release(spriteUrl);
+  };
 }
 
 async function restoreSavedSummonedPets(): Promise<void> {
@@ -2967,6 +2903,9 @@ function forceEndDrag(engine: PetEngine, container: HTMLElement): void {
   isDraggingInProgress = false;
   if (didDrag) {
     lastDragEndTime = Date.now();
+    wakeRoaming();
+    wakeCursor();
+    cursorOrigin = null;
     pendingDrop = placePetOnRelease(manualDragSessionId).catch((err) => {
       console.warn("Failed to position pet on release:", err);
     });
@@ -3095,7 +3034,7 @@ function isKeyboardCompanionEnabled(): boolean {
 }
 
 function shouldPauseKeyboardCompanion(): boolean {
-  return !isKeyboardCompanionEnabled()
+  return document.hidden || !isKeyboardCompanionEnabled()
     || isExiting
     || isMouseDown
     || hasStartedDragging
@@ -3118,6 +3057,8 @@ function stopKeyboardCompanion(engine: PetEngine): void {
 }
 
 function setupKeyboardCompanion(engine: PetEngine): void {
+  // The native command only implements keyboard detection on Windows.
+  if (!/^Win/i.test(navigator.platform) && !/Windows/i.test(navigator.userAgent)) return;
   window.addEventListener("storage", (event) => {
     if (event.key === LS_KEYBOARD_COMPANION_ENABLED && !isKeyboardCompanionEnabled()) {
       stopKeyboardCompanion(engine);
@@ -3163,95 +3104,82 @@ function setupKeyboardCompanion(engine: PetEngine): void {
   }, 180);
 }
 
-function isElementVisible(el: HTMLElement): boolean {
-  const style = window.getComputedStyle(el);
-  const rect = el.getBoundingClientRect();
-  return style.display !== "none"
-    && style.visibility !== "hidden"
-    && style.opacity !== "0"
-    && rect.width > 0
-    && rect.height > 0;
-}
-
-function isPointInRect(x: number, y: number, rect: DOMRect): boolean {
-  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-}
+// All panels use inline display toggles. Reading those flags avoids forcing
+// style and layout for nine hidden panels during every physics update.
+const petPanels = [
+  "volume-panel", "size-panel", "focus-panel", "merit-panel",
+  "api-settings-panel", "custom-persona-panel", "todo-panel", "reminder-panel",
+].map((id) => document.getElementById(id)).filter((panel) => panel !== null);
 
 function isBlockingPetPanelOpen(): boolean {
-  const panelIds = [
-    "pet-context-menu",
-    "volume-panel",
-    "size-panel",
-    "focus-panel",
-    "merit-panel",
-    "api-settings-panel",
-    "custom-persona-panel",
-    "todo-panel",
-    "reminder-panel",
-  ];
-  return panelIds.some((id) => {
-    const panel = document.getElementById(id) as HTMLElement | null;
-    return !!panel && isElementVisible(panel);
-  });
+  return isPetMenuOpen || petPanels.some((panel) => panel.style.display !== "none");
 }
 
 function isPointOverInteractivePetArea(x: number, y: number): boolean {
-  const hitbox = document.getElementById("pet-hitbox") as HTMLElement | null;
-  if (hitbox && isPointInRect(x, y, hitbox.getBoundingClientRect())) return true;
-
-  return [
-    "pet-context-menu",
-    "volume-panel",
-    "size-panel",
-    "focus-panel",
-    "merit-panel",
-    "api-settings-panel",
-    "custom-persona-panel",
-    "todo-panel",
-    "reminder-panel",
-  ].some((id) => {
-    const panel = document.getElementById(id) as HTMLElement | null;
-    return !!panel && isElementVisible(panel) && isPointInRect(x, y, panel.getBoundingClientRect());
+  const hitbox = document.getElementById("pet-hitbox");
+  return [hitbox, ...petPanels].some((element) => {
+    if (!element || element.style.display === "none") return false;
+    const rect = element.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   });
 }
 
 async function setCursorPassthrough(ignore: boolean): Promise<void> {
   if (isWindowIgnoringCursor === ignore) return;
-  isWindowIgnoringCursor = ignore;
   try {
     await getCurrentWindow().setIgnoreCursorEvents(ignore);
+    isWindowIgnoringCursor = ignore;
   } catch (err) {
     console.warn("setIgnoreCursorEvents failed:", err);
   }
 }
 
+let cursorOrigin: { x: number; y: number; scale: number; updated: number } | null = null;
+
+function rememberCursorOrigin(x: number, y: number) {
+  cursorOrigin = { x, y, scale: window.devicePixelRatio, updated: performance.now() };
+  return cursorOrigin;
+}
+
 function setupCursorPassthrough(): void {
   const appWindow = getCurrentWindow();
   const macOS = isMacOSRuntime();
-  let inFlight = false;
+  const invalidate = () => { cursorOrigin = null; };
+  window.addEventListener("resize", invalidate);
+  document.addEventListener("visibilitychange", invalidate);
 
-  window.setInterval(() => {
-    if (isExiting || inFlight) return;
-
-    inFlight = true;
-    void Promise.all([
-      windowCursor(macOS),
-      appWindow.outerPosition(),
-    ]).then(([cursor, position]) => {
+  wakeCursor = startVisibleLoop(async (now) => {
+    if (isExiting) return null;
+    if (isManualPetControlActive() || pendingDrop || isPetMenuOpen || isPetPanelOpen) {
+      invalidate();
+      await setCursorPassthrough(false);
+      return 96;
+    }
+    try {
+      const cursor = await windowCursor(macOS);
+      const stationary = cursor.x === lastKnownCursorX && cursor.y === lastKnownCursorY;
       updateLastKnownCursor(cursor.x, cursor.y);
-      const localX = (cursor.x - position.x) / window.devicePixelRatio;
-      const localY = (cursor.y - position.y) / window.devicePixelRatio;
-      const needsPetInput = isManualPetControlActive()
-        || isPetMenuOpen
-        || isPetPanelOpen
-        || isPointOverInteractivePetArea(localX, localY);
-      void setCursorPassthrough(!needsPetInput);
-    }).catch(() => {
-      void setCursorPassthrough(false);
-    }).finally(() => {
-      inFlight = false;
-    });
-  }, 96);
+      // Refresh external moves periodically. Our own window moves update the
+      // cache directly, without a second native call for every cursor sample.
+      const scale = window.devicePixelRatio;
+      let origin = cursorOrigin;
+      if (!origin || origin.scale !== scale || now - origin.updated > 800) {
+        const position = await appWindow.outerPosition();
+        origin = rememberCursorOrigin(position.x, position.y);
+      }
+      const x = (cursor.x - origin.x) / scale;
+      const y = (cursor.y - origin.y) / scale;
+      const inside = x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
+      const needsPetInput = isManualPetControlActive() || !!pendingDrop || isPetMenuOpen || isPetPanelOpen
+        || (inside && isPointOverInteractivePetArea(x, y));
+      await setCursorPassthrough(!needsPetInput);
+      return cursorDelay(x, y, window.innerWidth, window.innerHeight, stationary);
+    } catch {
+      invalidate();
+      await setCursorPassthrough(false);
+      return 96;
+    }
+  });
 }
 
 // ── Idle Roaming Physics ──
@@ -3592,6 +3520,7 @@ async function syncRoamStateFromWindow(engine: PetEngine, state: RoamState, make
   state.lastAppliedWindowX = position.x;
   state.lastAppliedWindowY = position.y;
   state.lastWindowSyncAt = performance.now();
+  rememberCursorOrigin(position.x, position.y);
   clampRoamToBounds(engine, state);
   await applyRoamWindowPosition(state);
 
@@ -4006,7 +3935,7 @@ function refreshGroundingAfterDrag(engine: PetEngine, state: RoamState): void {
 
 async function applyRoamWindowPosition(state: RoamState): Promise<void> {
   // A platform scan or cursor read can finish after a drag has started.
-  if (isManualPetControlActive() || pendingDrop) return;
+  if (document.hidden || isManualPetControlActive() || pendingDrop) return;
   const position = clampPetVisualWindowPositionToBounds(
     state.x - state.width / 2 - petWindowOffsetX,
     state.y - state.height + petWindowOffsetBottom,
@@ -4021,11 +3950,13 @@ async function applyRoamWindowPosition(state: RoamState): Promise<void> {
   state.lastAppliedWindowX = nextX;
   state.lastAppliedWindowY = nextY;
   await getCurrentWindow().setPosition(new PhysicalPosition(nextX, nextY));
+  rememberCursorOrigin(nextX, nextY);
 }
 
 async function tickIdleRoaming(engine: PetEngine, state: RoamState, now: number): Promise<void> {
   if (!state.lastFrameAt) state.lastFrameAt = now;
-  const dt = Math.min(0.08, Math.max(0.001, (now - state.lastFrameAt) / 1000));
+  const maxStep = state.grounded && state.vx === 0 ? 1 / 30 : 0.08;
+  const dt = Math.min(maxStep, Math.max(0.001, (now - state.lastFrameAt) / 1000));
   state.lastFrameAt = now;
 
   if (isManualPetControlActive()) return;
@@ -4062,7 +3993,7 @@ async function tickIdleRoaming(engine: PetEngine, state: RoamState, now: number)
     return;
   }
 
-  if (await tickCatWalkChase(engine, state, now, dt)) {
+  if (isCatWalkMode && await tickCatWalkChase(engine, state, now, dt)) {
     return;
   }
 
@@ -4219,12 +4150,18 @@ async function setupIdleRoaming(engine: PetEngine): Promise<void> {
     bounds,
   };
 
-  const tick = (now: number) => {
-    void tickIdleRoaming(engine, state, now).finally(() => {
-      if (!isExiting) window.requestAnimationFrame(tick);
-    });
-  };
-  window.requestAnimationFrame(tick);
+  document.addEventListener("visibilitychange", () => {
+    state.lastFrameAt = 0;
+    state.lastPlatformScanAt = -Infinity;
+  });
+  wakeRoaming = startVisibleLoop(async (now) => {
+    if (isExiting) return null;
+    if (isManualPetControlActive()) return 125;
+    await tickIdleRoaming(engine, state, now);
+    if (pendingDrop) return 0;
+    if (isFocusMode || isMeritMode || isPetPanelOpen || isPetMenuOpen || isKeyboardCompanionActive) return 125;
+    return roamDelay(state.grounded, state.vx, isCatWalkMode);
+  });
 }
 
 async function setupDrag(engine: PetEngine): Promise<void> {
@@ -4237,6 +4174,7 @@ async function setupDrag(engine: PetEngine): Promise<void> {
     if (e.button !== 0 || isExiting || isRecallAnimating || isDraggingInProgress) return;
 
     isMouseDown = true;
+    wakeRoaming();
     hasStartedDragging = false;
     mouseDownX = e.clientX;
     mouseDownY = e.clientY;
@@ -4297,27 +4235,27 @@ async function setupDrag(engine: PetEngine): Promise<void> {
 
 // ── Pet Loading ──
 
-function atlasFromManifest(manifest: PetManifest | null): PetAtlas {
-  const animations = {
+async function loadPetSprite() {
+  const assets = await loadPetAssets();
+  let manifest = assets.manifest;
+  const sheet = await prepareSpritesheet(assets.spritesheetUrl, CODEX_ATLAS).catch((err) => {
+    console.warn("Pet spritesheet failed to load, using fallback:", err);
+    manifest = null;
+    return prepareSpritesheet(FALLBACK_SPRITESHEET_URL, CODEX_ATLAS);
+  });
+  const animations: Record<string, FrameAnimation> = {
     ...CODEX_ATLAS.animations,
     ...(manifest?.animations || {}),
   };
-  const rows = Math.max(
-    CODEX_ATLAS.rows,
-    ...Object.values(animations).map((animation) => animation.row + 1),
-  );
-  const atlas = {
-    ...CODEX_ATLAS,
-    rows,
-    animations,
-  };
-  console.log("Pet atlas loaded", {
-    pet: manifest?.id || "builtin",
-    spritesheet: manifest?.spritesheetPath || "builtin",
-    states: Object.keys(animations),
-    hasMerit: Boolean(animations.merit),
-  });
-  return atlas;
+  for (const [key, preset] of Object.entries(MODE_ANIMATION_PRESETS)) {
+    if (sheet.rows > preset.row && !animations[key]) animations[key] = preset;
+  }
+  for (const [key, animation] of Object.entries(animations)) {
+    const frames = Math.max(1, Math.min(CODEX_ATLAS.columns, Math.max(animation.frames, sheet.counts[animation.row] ?? 0)));
+    animations[key] = { ...animation, frames };
+  }
+  const atlas = { ...CODEX_ATLAS, rows: Math.max(sheet.rows, CODEX_ATLAS.rows), animations };
+  return { atlas, url: sheet.url };
 }
 
 async function loadPetAssets(): Promise<{ spritesheetUrl: string; manifest: PetManifest | null }> {
@@ -4372,7 +4310,7 @@ async function loadPetAssets(): Promise<{ spritesheetUrl: string; manifest: PetM
         : pets[0];
       const petDir = await invoke<string>("get_pet_dir", { petId: pet.id });
       const spritesheetPath = `${petDir}/${pet.spritesheetPath}`;
-      const url = convertFileSrc(spritesheetPath);
+      const url = `${convertFileSrc(spritesheetPath)}?v=${Date.now()}`;
       console.log(`Loading pet: ${pet.displayName} from ${url}`);
       return { spritesheetUrl: url, manifest: pet };
     }
@@ -5194,20 +5132,20 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { spritesheetUrl, manifest } = await loadPetAssets();
-  const engine = new PetEngine(spriteEl, atlasFromManifest(manifest), spritesheetUrl);
+  const { atlas, url } = await loadPetSprite();
+  const engine = new PetEngine(spriteEl, atlas, url);
   (window as any).__petEngine = engine;
-  
+
   const meritVisualEl = document.getElementById("merit-panel-pet-visual");
-  if (meritVisualEl) {
-    const meritEngine = new PetEngine(meritVisualEl, atlasFromManifest(manifest), spritesheetUrl);
-    (window as any).__meritPanelEngine = meritEngine;
-    if (meritEngine.hasState("merit")) {
-      meritEngine.applyState("merit");
-    } else {
-      meritEngine.applyState("idle");
-    }
-  }
+  const meritEngine = meritVisualEl ? new PetEngine(meritVisualEl, atlas, url) : null;
+  (window as any).__meritPanelEngine = meritEngine;
+  meritEngine?.setPaused(true);
+  if (meritEngine?.hasState("merit")) meritEngine.applyState("merit");
+
+  document.addEventListener("visibilitychange", () => {
+    engine.setPaused(document.hidden);
+    meritEngine?.setPaused(document.hidden || !isMeritPanelOpen);
+  });
 
   await applyPetSizeScale();
 
@@ -5226,7 +5164,7 @@ async function main(): Promise<void> {
   setupBioClock(engine);
   setupWakeUp(engine);
   setupIdleRoaming(engine);
-  setupManagerSettingsSync();
+  const stopSettingsSync = setupManagerSettingsSync(engine, meritEngine, url);
   setupCodexMonitor(engine);
   setupKeyboardCompanion(engine);
   setupVolumePanel();
@@ -5246,8 +5184,8 @@ async function main(): Promise<void> {
     }
     stopCurrentPetActivitiesImmediately();
     engine.destroy();
-    const meritEngine = (window as any).__meritPanelEngine as PetEngine | undefined;
     meritEngine?.destroy();
+    stopSettingsSync();
   };
   window.addEventListener("pagehide", stopActivitiesOnWindowExit);
   window.addEventListener("beforeunload", stopActivitiesOnWindowExit);

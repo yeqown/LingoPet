@@ -73,7 +73,6 @@ body {
   width: 192px;
   height: 208px;
   background-repeat: no-repeat;
-  filter: url(#remove-fringe);
 }
 
 #merit-woodfish {
@@ -659,26 +658,26 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: url(#remove-fringe) brightness(1) saturate(1);
+    filter: brightness(1) saturate(1);
   }
 
   44% {
     opacity: 0.92;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.08), 2px) scale(0.98, 0.94);
-    filter: url(#remove-fringe) brightness(1.04) saturate(0.94);
+    filter: brightness(1.04) saturate(0.94);
   }
 
   76% {
     opacity: 0.42;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.14), 10px) scale(0.78, 0.62);
-    filter: url(#remove-fringe) brightness(1.12) saturate(0.72) blur(0.8px);
+    filter: brightness(1.12) saturate(0.72) blur(0.8px);
     clip-path: inset(0 7% 32% 7% round 18%);
   }
 
   100% {
     opacity: 0;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.18), 20px) scale(0.46, 0.22);
-    filter: url(#remove-fringe) brightness(1.22) saturate(0.48) blur(2px);
+    filter: brightness(1.22) saturate(0.48) blur(2px);
     clip-path: inset(12% 24% 58% 24% round 28%);
   }
 }
@@ -726,27 +725,27 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: url(#remove-fringe) brightness(1);
+    filter: brightness(1);
     clip-path: inset(0 0 0 0);
   }
 
   38% {
     opacity: 1;
     transform: translateY(-5px) scale(0.98, 1.03);
-    filter: url(#remove-fringe) brightness(1.24) saturate(1.08) drop-shadow(0 0 10px rgba(125, 211, 252, 0.45));
+    filter: brightness(1.24) saturate(1.08) drop-shadow(0 0 10px rgba(125, 211, 252, 0.45));
   }
 
   78% {
     opacity: 0.72;
     transform: translateY(28px) scale(0.7, 0.54);
-    filter: url(#remove-fringe) brightness(1.55) blur(1.6px);
+    filter: brightness(1.55) blur(1.6px);
     clip-path: inset(0 10% 30% 10% round 34%);
   }
 
   100% {
     opacity: 0;
     transform: translateY(58px) scale(0.18, 0.06);
-    filter: url(#remove-fringe) brightness(2) blur(4px);
+    filter: brightness(2) blur(4px);
     clip-path: inset(40% 45% 54% 45% round 50%);
   }
 }
@@ -789,21 +788,21 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) rotate(0deg);
-    filter: url(#remove-fringe) blur(0) saturate(1);
+    filter: blur(0) saturate(1);
     clip-path: inset(0 0 0 0);
   }
 
   42% {
     opacity: 0.86;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.18), -4px) rotate(calc(var(--recall-tilt, 0deg) * 0.35));
-    filter: url(#remove-fringe) blur(0.6px) saturate(0.88) contrast(0.95);
+    filter: blur(0.6px) saturate(0.88) contrast(0.95);
     clip-path: inset(3% 2% 7% 2% round 12%);
   }
 
   100% {
     opacity: 0;
     transform: translate(var(--recall-drift-x, 0px), -34px) rotate(var(--recall-tilt, 0deg)) scale(0.96);
-    filter: url(#remove-fringe) blur(5px) saturate(0.45) contrast(0.7);
+    filter: blur(5px) saturate(0.45) contrast(0.7);
     clip-path: inset(18% 22% 34% 20% round 38%);
   }
 }
@@ -846,27 +845,27 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: url(#remove-fringe) brightness(1);
+    filter: brightness(1);
     clip-path: inset(0 0 0 0);
   }
 
   38% {
     opacity: 1;
     transform: translateY(10px) scale(1.03, 0.86);
-    filter: url(#remove-fringe) brightness(0.72) saturate(0.72);
+    filter: brightness(0.72) saturate(0.72);
   }
 
   76% {
     opacity: 0.58;
     transform: translateY(54px) scale(0.82, 0.34);
-    filter: url(#remove-fringe) brightness(0.38) blur(1.2px);
+    filter: brightness(0.38) blur(1.2px);
     clip-path: inset(0 8% 46% 8% round 34%);
   }
 
   100% {
     opacity: 0;
     transform: translateY(78px) scale(0.5, 0.04);
-    filter: url(#remove-fringe) brightness(0.16) blur(4px);
+    filter: brightness(0.16) blur(4px);
     clip-path: inset(18% 30% 78% 30% round 50%);
   }
 }
@@ -914,28 +913,28 @@ body {
   0% {
     opacity: 1;
     transform: perspective(380px) rotateY(0deg) scaleX(1);
-    filter: url(#remove-fringe) brightness(1);
+    filter: brightness(1);
     clip-path: inset(0 0 0 0);
   }
 
   44% {
     opacity: 0.94;
     transform: perspective(380px) rotateY(20deg) scaleX(0.46);
-    filter: url(#remove-fringe) brightness(1.32) saturate(1.12) blur(0.2px);
+    filter: brightness(1.32) saturate(1.12) blur(0.2px);
     clip-path: inset(0 10% 0 10% round 18%);
   }
 
   74% {
     opacity: 0.56;
     transform: perspective(380px) rotateY(64deg) scaleX(0.12);
-    filter: url(#remove-fringe) brightness(1.8) blur(1.8px);
+    filter: brightness(1.8) blur(1.8px);
     clip-path: inset(0 42% 0 42% round 40%);
   }
 
   100% {
     opacity: 0;
     transform: perspective(380px) rotateY(82deg) scaleX(0.02);
-    filter: url(#remove-fringe) brightness(2.1) blur(5px);
+    filter: brightness(2.1) blur(5px);
     clip-path: inset(0 49% 0 49% round 50%);
   }
 }
@@ -1084,26 +1083,26 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: url(#remove-fringe) brightness(1) saturate(1);
+    filter: brightness(1) saturate(1);
   }
 
   38% {
     opacity: 1;
     transform: translateY(-6px) scale(0.96, 1.02);
-    filter: url(#remove-fringe) brightness(1.14) saturate(1.06) drop-shadow(0 0 8px rgba(234, 194, 96, 0.28));
+    filter: brightness(1.14) saturate(1.06) drop-shadow(0 0 8px rgba(234, 194, 96, 0.28));
   }
 
   82% {
     opacity: 0.68;
     transform: translateY(28px) scale(0.64, 0.5);
-    filter: url(#remove-fringe) brightness(1.4) saturate(0.92) blur(1.2px);
+    filter: brightness(1.4) saturate(0.92) blur(1.2px);
     clip-path: inset(0 10% 34% 10% round 28%);
   }
 
   100% {
     opacity: 0;
     transform: translateY(54px) scale(0.12, 0.06);
-    filter: url(#remove-fringe) brightness(1.8) blur(4px);
+    filter: brightness(1.8) blur(4px);
     clip-path: inset(40% 44% 54% 44% round 50%);
   }
 }
@@ -1163,26 +1162,26 @@ body {
   0% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    filter: url(#remove-fringe) brightness(1) saturate(1);
+    filter: brightness(1) saturate(1);
   }
 
   36% {
     opacity: 0.96;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.1), -4px) scale(0.98);
-    filter: url(#remove-fringe) brightness(1.08) saturate(0.94);
+    filter: brightness(1.08) saturate(0.94);
   }
 
   72% {
     opacity: 0.52;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.18), -14px) scale(0.82);
-    filter: url(#remove-fringe) brightness(1.18) saturate(0.76) blur(1.1px);
+    filter: brightness(1.18) saturate(0.76) blur(1.1px);
     clip-path: inset(8% 8% 20% 8% round 18%);
   }
 
   100% {
     opacity: 0;
     transform: translate(calc(var(--recall-drift-x, 0px) * 0.22), -22px) scale(0.58);
-    filter: url(#remove-fringe) brightness(1.38) saturate(0.52) blur(3.8px);
+    filter: brightness(1.38) saturate(0.52) blur(3.8px);
     clip-path: inset(16% 22% 30% 22% round 28%);
   }
 }

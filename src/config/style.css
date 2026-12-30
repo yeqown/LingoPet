@@ -746,7 +746,7 @@ textarea:focus {
   image-rendering: pixelated;
 }
 
-.sprite-preview.is-loaded {
+:root:not(.previews-hidden) .pet-row:is(:hover, :focus-within) .sprite-preview.is-loaded {
   animation: sprite-idle 900ms steps(5) infinite;
 }
 
@@ -2114,7 +2114,14 @@ textarea {
   flex-shrink: 0;
   overflow: hidden; /* 终极裁剪防护 */
   transition: none !important;
-  animation: none !important;
+}
+
+:root:not(.previews-hidden) .workshop-action-card:is(:hover, :focus-within) .workshop-sprite-preview {
+  animation: workshop-strip var(--preview-duration) steps(var(--preview-frames)) infinite;
+}
+
+@keyframes workshop-strip {
+  to { background-position-x: var(--preview-end); }
 }
 
 #workshop-grid.workshop-board {
