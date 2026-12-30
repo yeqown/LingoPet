@@ -828,7 +828,14 @@ fn summon_pet_window(app: tauri::AppHandle, pet_id: String) -> Result<String, St
         let app_for_window = thread_app.clone();
         if let Err(error) = thread_app.run_on_main_thread(move || {
             let pet_url = format!("pet/index.html?petId={safe_id}");
-            if let Err(error) = WebviewWindowBuilder::new(
+            // As at startup, use accessory mode only while creating the pet.
+            #[cfg(target_os = "macos")]
+            if let Err(error) =
+                app_for_window.set_activation_policy(tauri::ActivationPolicy::Accessory)
+            {
+                log::warn!("Failed to enable full-screen pet support: {error}");
+            }
+            let result = WebviewWindowBuilder::new(
                 &app_for_window,
                 &window_label,
                 WebviewUrl::App(pet_url.into()),
@@ -841,8 +848,14 @@ fn summon_pet_window(app: tauri::AppHandle, pet_id: String) -> Result<String, St
             .always_on_top(true)
             .resizable(false)
             .skip_taskbar(true)
-            .build()
+            .build();
+            #[cfg(target_os = "macos")]
+            if let Err(error) =
+                app_for_window.set_activation_policy(tauri::ActivationPolicy::Regular)
             {
+                log::warn!("Failed to restore Dock visibility: {error}");
+            }
+            if let Err(error) = result {
                 log::error!("Failed to summon pet window {window_label}: {error}");
             }
         }) {
@@ -1201,7 +1214,7 @@ fn list_desktop_platforms() -> Result<Vec<DesktopPlatform>, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1217,6 +1230,10 @@ pub fn run() {
             Some(vec!["--silent"]),
         ))
         .setup(|app| {
+            // Configured windows now exist. Restore the Dock and the app menu.
+            #[cfg(target_os = "macos")]
+            app.handle()
+                .set_activation_policy(tauri::ActivationPolicy::Regular)?;
             app.manage(llm::LlmClient::new()?);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -1280,6 +1297,16 @@ pub fn run() {
             stop_codex_monitor,
             is_codex_monitor_running,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    // AppKit determines whether floating windows may join another app's
+    // full-screen Space when it creates them, before Tauri's setup hook.
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    };
+    app.run(|_, _| {});
 }
